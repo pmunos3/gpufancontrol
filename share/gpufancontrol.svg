@@ -2,8 +2,8 @@
 <!-- gpufancontrol — bright flat icon with a rounded-square background so it
      has presence on any launcher color. No gradients, no groups, QtSvg-safe. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <!-- Light background tile. -->
-  <rect x="4" y="4" width="120" height="120" rx="22" fill="#e7f1fb" stroke="#1e3450" stroke-width="3"/>
+  <!-- Light gray background tile. -->
+  <rect x="4" y="4" width="120" height="120" rx="22" fill="#d8dbe0" stroke="#1e3450" stroke-width="3"/>
 
   <!-- Fan: body + three blades + hub + highlight. -->
   <circle cx="44" cy="64" r="32" fill="#7fbce8" stroke="#1e3450" stroke-width="3"/>
