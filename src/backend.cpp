@@ -127,6 +127,91 @@ void Backend::writeDefaultHosts() {
         f.write(QJsonDocument(root).toJson());
 }
 
+void Backend::persistHosts() {
+    QJsonArray arr;
+    for (const Host &h : m_hosts) {
+        QJsonObject o{
+            {QStringLiteral("name"), h.name},
+            {QStringLiteral("kind"), h.kind == Host::Ssh ? QStringLiteral("ssh") : QStringLiteral("local")},
+        };
+        if (!h.target.isEmpty())
+            o[QStringLiteral("target")] = h.target;
+        if (!h.setFanPath.isEmpty())
+            o[QStringLiteral("setFan")] = h.setFanPath;
+        arr << o;
+    }
+    QJsonObject root{
+        {QStringLiteral("hosts"), arr},
+        {QStringLiteral("activeIndex"), m_activeIndex},
+    };
+    QFile f(m_hostsFile);
+    if (f.open(QIODevice::WriteOnly))
+        f.write(QJsonDocument(root).toJson());
+}
+
+QVariantList Backend::hostRecords() const {
+    QVariantList out;
+    for (const Host &h : m_hosts) {
+        QVariantMap row;
+        row[QStringLiteral("name")] = h.name;
+        row[QStringLiteral("kind")] = h.kind == Host::Ssh ? QStringLiteral("ssh") : QStringLiteral("local");
+        row[QStringLiteral("target")] = h.target;
+        row[QStringLiteral("setFan")] = h.setFanPath;
+        out << row;
+    }
+    return out;
+}
+
+void Backend::saveHosts(const QVariantList &hosts, int activeIndex) {
+    QList<Host> next;
+    for (const QVariant &v : hosts) {
+        const QVariantMap m = v.toMap();
+        Host h;
+        h.name = m.value(QStringLiteral("name")).toString();
+        h.kind = m.value(QStringLiteral("kind")).toString() == QStringLiteral("ssh") ? Host::Ssh : Host::Local;
+        h.target = m.value(QStringLiteral("target")).toString();
+        h.setFanPath = m.value(QStringLiteral("setFan")).toString();
+        next << h;
+    }
+    if (next.isEmpty())
+        return;
+    m_hosts = next;
+    m_activeIndex = qBound(0, activeIndex, int(m_hosts.size()) - 1);
+    persistHosts();
+    emit hostsChanged();
+    emit activeHostChanged();
+    m_gpus.clear();
+    emit gpusChanged();
+    if (m_smi.state() != QProcess::NotRunning) {
+        m_smi.kill();
+        m_smi.waitForFinished(500);
+    }
+    refresh();
+}
+
+void Backend::testHost(int index) {
+    if (index < 0 || index >= m_hosts.size())
+        return;
+    QStringList argv;
+    if (!m_nvidiaSmiOverride.isEmpty())
+        argv = QStringList{m_nvidiaSmiOverride, QStringLiteral("--query-gpu=count"),
+                           QStringLiteral("--format=csv,noheader")};
+    else
+        argv = m_hosts[index].commandAndArgs(QStringLiteral("nvidia-smi"),
+                                             {QStringLiteral("--query-gpu=count"),
+                                              QStringLiteral("--format=csv,noheader")});
+    const QString program = argv.takeFirst();
+    auto *p = new QProcess(this);
+    connect(p, &QProcess::finished, this, [this, p, index](int code, QProcess::ExitStatus st) {
+        const bool ok = st == QProcess::NormalExit && code == 0;
+        const QString out = ok ? QString::fromUtf8(p->readAllStandardOutput()).trimmed()
+                               : QString::fromUtf8(p->readAllStandardError()).trimmed();
+        emit testResult(index, ok, ok ? tr("ok — %1 GPUs").arg(out) : out);
+        p->deleteLater();
+    });
+    p->start(program, argv);
+}
+
 void Backend::setActiveHost(int index) {
     if (index < 0 || index >= m_hosts.size() || index == m_activeIndex)
         return;
@@ -140,6 +225,8 @@ void Backend::setActiveHost(int index) {
         m_smi.kill();
         m_smi.waitForFinished(500);
     }
+    // Persist so the next launch restores the last-selected host.
+    persistHosts();
     refresh();
 }
 

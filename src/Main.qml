@@ -23,6 +23,7 @@ ApplicationWindow {
     Shortcut { sequence: "?"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; onActivated: Qt.quit() }
     Shortcut { sequence: "Space"; onActivated: backend.refresh() }
+    Shortcut { sequence: "H"; onActivated: hostsDialog.opened ? hostsDialog.close() : hostsDialog.open() }
 
     Item {
         anchors.fill: parent
@@ -53,6 +54,13 @@ ApplicationWindow {
                     Material.accent: theme.accent
                     Material.roundedScale: Math.min(4, theme.radius)
                     onActivated: backend.setActiveHost(index)
+                }
+                Button {
+                    objectName: "openHosts"
+                    text: qsTr("Hosts…")
+                    flat: true
+                    Material.accent: theme.accent
+                    onClicked: hostsDialog.open()
                 }
             }
 
@@ -188,6 +196,10 @@ ApplicationWindow {
         }
     }
 
+    HostsDialog {
+        id: hostsDialog
+    }
+
     Popup {
         id: help
         objectName: "help"
@@ -209,6 +221,7 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { keys: "Space", action: qsTr("Refresh readings") },
+                    { keys: "H", action: qsTr("Hosts: add, edit, test") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }
                 ]

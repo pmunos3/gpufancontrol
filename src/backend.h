@@ -52,17 +52,26 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void setActiveHost(int index);
 
+    // Hosts dialog support: expose the full host records (name, kind, target,
+    // setFan) so the dialog can edit them; `saveHosts` replaces the list on
+    // disk and in memory; `testHost` probes one host and emits `testResult`.
+    Q_INVOKABLE QVariantList hostRecords() const;
+    Q_INVOKABLE void saveHosts(const QVariantList &hosts, int activeIndex);
+    Q_INVOKABLE void testHost(int index);
+
 signals:
     void gpusChanged();
     void statusChanged();
     void hostsChanged();
     void activeHostChanged();
+    void testResult(int index, bool ok, const QString &message);
 
 private:
     void onSmiFinished(int exitCode, QProcess::ExitStatus status);
     void setStatus(const QString &s);
     void loadHosts();
     void writeDefaultHosts();
+    void persistHosts();
     const Host &active() const { return m_hosts[m_activeIndex]; }
 
     QString m_hostsFile;
