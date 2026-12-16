@@ -13,7 +13,13 @@
 set -euo pipefail
 
 DISPLAY_FAN=":1"
+# NV-CONTROL writes require UID 0; this script must be invoked with sudo
+# (the GUI does so via the NOPASSWD rule in /etc/sudoers.d/gpufancontrol).
 XAUTH="${XAUTHORITY:-/root/.Xauthority}"
+if [ "$EUID" -ne 0 ]; then
+    echo "set-fan: must run as root (use sudo, or the gpufancontrol GUI drop-in)" >&2
+    exit 1
+fi
 
 die() { echo "set-fan: $*" >&2; exit 1; }
 
@@ -47,22 +53,30 @@ fans_for_gpu() {
 apply_to_gpu() {
     local gpu="$1" pct="$2"
     if [ "$pct" = "auto" ]; then
-        DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
-            nvidia-settings -a "[gpu:${gpu}]/GPUFanControlState=0" >/dev/null
+        local out
+        out=$(DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
+            nvidia-settings -a "[gpu:${gpu}]/GPUFanControlState=0" 2>&1 >/dev/null) || true
+        echo "$out" | grep -q '^ERROR:' && die "return to firmware failed: $(echo "$out" | grep ERROR | head -1)"
         echo "gpu $gpu: control handed back to firmware"
         return
     fi
     [[ "$pct" =~ ^[0-9]+$ ]] || die "percent must be an integer 0..100, got '$pct'"
     (( pct >= 0 && pct <= 100 )) || die "percent out of range: $pct"
 
-    DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
-        nvidia-settings -a "[gpu:${gpu}]/GPUFanControlState=1" >/dev/null
+    # nvidia-settings exits 0 even on NV-CONTROL permission errors, so we
+    # capture stderr and treat any "ERROR:" line as a hard failure.
+    local out
+    out=$(DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
+        nvidia-settings -a "[gpu:${gpu}]/GPUFanControlState=1" 2>&1 >/dev/null) || true
+    echo "$out" | grep -q '^ERROR:' && die "enable manual control failed: $(echo "$out" | grep ERROR | head -1)"
+
     local fans; fans=$(fans_for_gpu "$gpu")
     [ -n "$fans" ] || die "no fans enumerated for gpu:${gpu}"
     local n
     for n in $fans; do
-        DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
-            nvidia-settings -a "[fan:${n}]/GPUTargetFanSpeed=${pct}" >/dev/null
+        out=$(DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
+            nvidia-settings -a "[fan:${n}]/GPUTargetFanSpeed=${pct}" 2>&1 >/dev/null) || true
+        echo "$out" | grep -q '^ERROR:' && die "set fan:${n} ${pct}% failed: $(echo "$out" | grep ERROR | head -1)"
     done
     echo "gpu $gpu: fans ${fans//$'\n'/,} set to ${pct}%"
 }

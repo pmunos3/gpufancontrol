@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QVariantMap>
 
@@ -37,21 +38,33 @@ QString defaultHostsFile() {
 
 QStringList Host::commandAndArgs(const QString &program, const QStringList &args) const {
     const QString setFan = setFanPath.isEmpty() ? QStringLiteral("/usr/local/bin/set-fan") : setFanPath;
-    // Program is a logical name ("nvidia-smi" or "set-fan"); resolve it per host.
-    const QString resolved = program == QStringLiteral("set-fan") ? setFan : program;
+    // Program is a logical name ("nvidia-smi" or "set-fan"); resolve per host.
+    // set-fan needs UID 0 (NV-CONTROL requirement), so it goes through sudo
+    // (NOPASSWD rule in /etc/sudoers.d/gpufancontrol). nvidia-smi is
+    // unprivileged and stays direct. GPUFANCONTROL_SUDO overrides the wrapper
+    // (empty = none) for tests and hosts using a different escalator.
+    const bool needsSudo = program == QStringLiteral("set-fan");
+    const QString resolved = needsSudo ? setFan : program;
+    QStringList sudoWrap;
+    if (needsSudo) {
+        const QString sudo = qEnvironmentVariableIsSet("GPUFANCONTROL_SUDO")
+                                 ? qEnvironmentVariable("GPUFANCONTROL_SUDO")
+                                 : QStringLiteral("sudo -n");
+        if (!sudo.trimmed().isEmpty())
+            sudoWrap = sudo.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    }
     if (kind == Local)
-        return QStringList{resolved} + args;
+        return sudoWrap + QStringList{resolved} + args;
     // BatchMode so a password prompt never hangs the GUI; a short connect
     // timeout and server-alive interval so a dead or slow host fails fast.
-    return QStringList{
-               QStringLiteral("ssh"),
-               QStringLiteral("-o"), QStringLiteral("BatchMode=yes"),
-               QStringLiteral("-o"), QStringLiteral("ConnectTimeout=5"),
-               QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=10"),
-               target,
-               resolved,
-           }
-           + args;
+    QStringList ssh{
+        QStringLiteral("ssh"),
+        QStringLiteral("-o"), QStringLiteral("BatchMode=yes"),
+        QStringLiteral("-o"), QStringLiteral("ConnectTimeout=5"),
+        QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=10"),
+        target,
+    };
+    return ssh + sudoWrap + QStringList{resolved} + args;
 }
 
 Backend::Backend(QObject *parent, const QString &hostsFile, const QString &nvidiaSmiOverride, int pollMs)

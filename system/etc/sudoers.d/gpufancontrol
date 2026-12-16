@@ -1,0 +1,8 @@
+# gpufancontrol — let desktop users call set-fan without a password.
+# NV-CONTROL writes require UID 0, so the unprivileged GUI shells out
+# through sudo. Scope limited to this one command.
+#
+# Installed by system/install.sh as /etc/sudoers.d/gpufancontrol
+# (0440, root:root — enforced by visudo validation).
+
+%wheel  ALL=(root) NOPASSWD: /usr/local/bin/set-fan

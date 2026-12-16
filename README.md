@@ -47,6 +47,23 @@ host whose fans you want to drive:
 Authentication goes through your SSH agent — no password prompts, so configure
 a key-based login first.
 
+## Minimum fan speed (per-card)
+
+Some cards enforce a **firmware minimum fan speed** that the NVIDIA driver
+silently clamps your target up to. A 0% target on such a card will not stop
+the fan — it will run at the card's minimum (often 20-30%).
+
+Observed on the b550 fleet:
+
+| Card                  | Idle stop (0%) | Firmware minimum |
+|-----------------------|----------------|------------------|
+| GTX 1660 SUPER        | No             | ~35 %            |
+| RTX 3060 (GA106)      | Yes            | 0 %              |
+
+The GUI's live `fan %` readout reflects the measured value, so if you set a
+1660 to 0 and the row still shows `fan 35%`, that's the firmware minimum,
+not a bug. Toggling back to Auto hands control to the firmware curve.
+
 ## Shortcuts
 
 | Key   | Action                           |

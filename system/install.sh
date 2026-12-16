@@ -52,6 +52,14 @@ step "5. Install set-fan CLI"
 install -m 0755 scripts/set-fan /usr/local/bin/set-fan
 ok "/usr/local/bin/set-fan"
 
+step "5b. Install sudoers drop-in so the GUI can call set-fan without a password"
+install -m 0440 etc/sudoers.d/gpufancontrol /etc/sudoers.d/gpufancontrol
+if ! visudo -cf /etc/sudoers.d/gpufancontrol >/dev/null; then
+    rm /etc/sudoers.d/gpufancontrol
+    die "sudoers drop-in failed visudo validation"
+fi
+ok "/etc/sudoers.d/gpufancontrol (members of wheel can run set-fan)"
+
 step "6. Verify NV-CONTROL is reachable on :1"
 if DISPLAY=:1 XAUTHORITY=/root/.Xauthority nvidia-settings -t -q gpus &>/dev/null; then
     ok "nvidia-settings can talk to the headless Xorg"

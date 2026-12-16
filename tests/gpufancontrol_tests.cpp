@@ -173,7 +173,11 @@ class GpuFanControlTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        // No sudo wrap during tests — fakes run as the user.
+        qputenv("GPUFANCONTROL_SUDO", "");
+    }
 
     // A shell script at `path` that writes its own arguments to `log` and
     // (for stdout) prints `stdout`. `exitCode` is what it exits with.
@@ -196,12 +200,22 @@ private slots:
     }
 
     void hostCommandForLocalIsTheProgramItself() {
+        qputenv("GPUFANCONTROL_SUDO", "");  // No sudo wrap for test.
         Host h{"local", Host::Local, QString(), "/usr/local/bin/set-fan"};
         const auto cmd = h.commandAndArgs("set-fan", {"2", "85"});
         QCOMPARE(cmd, QStringList({"/usr/local/bin/set-fan", "2", "85"}));
+        qunsetenv("GPUFANCONTROL_SUDO");
+    }
+
+    void hostCommandForLocalWrapsWithSudoByDefault() {
+        qunsetenv("GPUFANCONTROL_SUDO");
+        Host h{"local", Host::Local, QString(), "/usr/local/bin/set-fan"};
+        const auto cmd = h.commandAndArgs("set-fan", {"2", "85"});
+        QCOMPARE(cmd, QStringList({"sudo", "-n", "/usr/local/bin/set-fan", "2", "85"}));
     }
 
     void hostCommandForSshWrapsWithBatchModeAndTarget() {
+        qputenv("GPUFANCONTROL_SUDO", "");
         Host h{"b550", Host::Ssh, "helix_agent@omarchy-b550", "/usr/local/bin/set-fan"};
         const auto cmd = h.commandAndArgs("set-fan", {"2", "85"});
         QCOMPARE(cmd.first(), QString("ssh"));
@@ -210,6 +224,7 @@ private slots:
         QVERIFY(cmd.contains("helix_agent@omarchy-b550"));
         QCOMPARE(cmd.last(), QString("85"));
         QCOMPARE(cmd.at(cmd.size() - 3), QString("/usr/local/bin/set-fan"));
+        qunsetenv("GPUFANCONTROL_SUDO");
     }
 
     void backendPollsNvidiaSmiAndExposesGpus() {

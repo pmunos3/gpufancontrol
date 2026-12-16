@@ -31,6 +31,10 @@ ExecStart=/usr/bin/Xorg :1 \
     -novtswitch \
     -sharevts \
     vt9
+# NV-CONTROL writes require the client's UID to match Xorg's UID (root),
+# so X auth tricks like -ac don't help. The GUI reaches fan control by
+# invoking set-fan through a NOPASSWD sudoers drop-in — see
+# /etc/sudoers.d/gpufancontrol (installed by system/install.sh).
 # Xorg on :1 listens on /tmp/.X11-unix/X1 — we don't need TCP.
 Restart=on-failure
 RestartSec=5
