@@ -1,0 +1,20 @@
+{
+  "%1 °C": "%1 °C",
+  "%1%": "%1%",
+  "Auto": "Auto",
+  "GPU %1": "GPU %1",
+  "GPU Fan Control": "GPU Fan Control",
+  "No NVIDIA GPUs detected.": "No NVIDIA GPUs detected.",
+  "Quit": "Quit",
+  "Refresh readings": "Refresh readings",
+  "Show or hide the shortcuts": "Show or hide the shortcuts",
+  "auto": "auto",
+  "fan %1%": "fan %1%",
+  "fan —": "fan —",
+  "gpu %1: fan at %2%%": "gpu %1: fan at %2%%",
+  "gpu %1: firmware auto": "gpu %1: firmware auto",
+  "nvidia-smi failed: %1": "nvidia-smi failed: %1",
+  "set-fan gpu %1 %2%% failed: %3": "set-fan gpu %1 %2%% failed: %3",
+  "set-fan gpu %1 auto failed: %2": "set-fan gpu %1 auto failed: %2",
+  "— °C": "— °C"
+}

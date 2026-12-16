@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=GPU Fan Control
+Comment=One line on what it does
+Exec=gpufancontrol %f
+Icon=gpufancontrol
+Terminal=false
+Categories=Utility;
+StartupWMClass=gpufancontrol

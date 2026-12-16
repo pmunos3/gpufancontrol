@@ -1,0 +1,43 @@
+# /etc/systemd/system/gpufancontrol-xorg.service
+#
+# Runs a headless Xorg instance pinned to DISPLAY=:1 for the sole
+# purpose of exposing NV-CONTROL (fan speed, PowerMizer) to
+# nvidia-settings. No outputs, no DRM master contention with the
+# user's Wayland session on :0.
+#
+# Enable with:
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now gpufancontrol-xorg.service
+
+[Unit]
+Description=Headless Xorg for NVIDIA fan/power control (NV-CONTROL)
+After=multi-user.target
+# Hard dependency on nvidia-drm being loaded (it is at boot via
+# modules-load.d on an Omarchy nvidia host).
+ConditionPathExists=/dev/nvidiactl
+
+[Service]
+Type=simple
+# Must be root for Xorg on a modern Arch/Omarchy (no suid bit).
+User=root
+Group=root
+# No VT needed; we're a headless server. -novtswitch, -nolisten, -noreset
+# make us compile-friendly with any VT the display manager already owns.
+ExecStart=/usr/bin/Xorg :1 \
+    -config /etc/X11/gpufancontrol.conf \
+    -configdir /etc/X11/gpufancontrol.conf.d \
+    -nolisten tcp \
+    -noreset \
+    -novtswitch \
+    -sharevts \
+    vt9
+# Xorg on :1 listens on /tmp/.X11-unix/X1 — we don't need TCP.
+Restart=on-failure
+RestartSec=5
+# No DeviceAllow list: any entry turns on DevicePolicy=closed, which blocks
+# /dev/tty9 (Xorg needs it even with -novtswitch -sharevts) and the setpgid
+# syscall path. The service runs as root; that's the authorization.
+PrivateTmp=false
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+{
+  "GPU Fan Control": "GPU-blæserstyring",
+  "No NVIDIA GPUs detected.": "Ingen NVIDIA-GPU'er fundet.",
+  "Auto": "Auto",
+  "Quit": "Afslut",
+  "Refresh readings": "Opdater målinger",
+  "Show or hide the shortcuts": "Vis eller skjul genvejene",
+  "auto": "auto",
+  "fan %1%": "blæser %1%",
+  "fan —": "blæser —"
+}

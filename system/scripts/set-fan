@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# set-fan — set an NVIDIA GPU's fan speed via the headless Xorg on :1.
+#
+# Usage:
+#   set-fan <gpu-index> <percent 0..100>
+#   set-fan <gpu-index> auto          # hand control back to the firmware curve
+#   set-fan --all <percent>           # apply to every GPU the driver sees
+#
+# Requires: gpufancontrol-xorg.service running (DISPLAY=:1 reachable),
+#           /etc/X11/xorg.conf.d/20-nvidia-coolbits.conf installed,
+#           nvidia-settings on PATH.
+
+set -euo pipefail
+
+DISPLAY_FAN=":1"
+XAUTH="${XAUTHORITY:-/root/.Xauthority}"
+
+die() { echo "set-fan: $*" >&2; exit 1; }
+
+usage() {
+    sed -n '2,10p' "$0" >&2
+    exit 1
+}
+
+[ $# -ge 2 ] || usage
+
+# nvidia-settings fan units are per-fan, not per-GPU. The `[gpu:N]/Fans`
+# query is only available on some driver versions, so first try that, and
+# fall back to assuming fan:N belongs to gpu:N (true on single-fan cards —
+# every GTX 16xx and most RTX 3060 / 3060 Ti partner boards). On dual-fan
+# cards this fallback drives only one of the two fans; add the real
+# fan-to-gpu mapping here when those cards appear in the fleet.
+fans_for_gpu() {
+    local gpu="$1"
+    local fans
+    fans=$(DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
+        nvidia-settings -t -q "[gpu:${gpu}]/Fans" 2>/dev/null \
+        | tr ',' '\n' | grep -oE 'fan:[0-9]+' | cut -d: -f2)
+    if [ -n "$fans" ]; then
+        echo "$fans"
+        return
+    fi
+    # Fallback: assume fan:N == gpu:N when the driver can't enumerate.
+    echo "$gpu"
+}
+
+apply_to_gpu() {
+    local gpu="$1" pct="$2"
+    if [ "$pct" = "auto" ]; then
+        DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
+            nvidia-settings -a "[gpu:${gpu}]/GPUFanControlState=0" >/dev/null
+        echo "gpu $gpu: control handed back to firmware"
+        return
+    fi
+    [[ "$pct" =~ ^[0-9]+$ ]] || die "percent must be an integer 0..100, got '$pct'"
+    (( pct >= 0 && pct <= 100 )) || die "percent out of range: $pct"
+
+    DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
+        nvidia-settings -a "[gpu:${gpu}]/GPUFanControlState=1" >/dev/null
+    local fans; fans=$(fans_for_gpu "$gpu")
+    [ -n "$fans" ] || die "no fans enumerated for gpu:${gpu}"
+    local n
+    for n in $fans; do
+        DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
+            nvidia-settings -a "[fan:${n}]/GPUTargetFanSpeed=${pct}" >/dev/null
+    done
+    echo "gpu $gpu: fans ${fans//$'\n'/,} set to ${pct}%"
+}
+
+if [ "$1" = "--all" ]; then
+    pct="$2"
+    gpu_count=$(DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
+        nvidia-settings -t -q gpus 2>/dev/null \
+        | tr ',' '\n' | grep -c '^\[gpu:')
+    [ "$gpu_count" -gt 0 ] || die "no GPUs enumerated — is gpufancontrol-xorg.service running?"
+    for g in $(seq 0 $((gpu_count - 1))); do apply_to_gpu "$g" "$pct"; done
+else
+    apply_to_gpu "$1" "$2"
+fi
