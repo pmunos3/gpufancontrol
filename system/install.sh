@@ -20,8 +20,28 @@ err()  { echo "${RED}ERR${RST} $*" >&2; }
 (( EUID == 0 )) || { err "Run with sudo. (sudo ./install.sh)"; exit 1; }
 
 step "1. Install nvidia-settings"
-if ! pacman -Q nvidia-settings &>/dev/null; then
-    pacman -S --noconfirm nvidia-settings
+# Detect the host's package manager so this installer works on Arch,
+# Debian/Ubuntu, Fedora, openSUSE and anything close to them. If
+# nvidia-settings is already on PATH we skip install entirely — some
+# distros ship it as part of the driver package, not a separate one.
+if command -v nvidia-settings &>/dev/null; then
+    :  # already there
+elif command -v pacman &>/dev/null; then
+    pacman -Q nvidia-settings &>/dev/null || pacman -S --noconfirm nvidia-settings
+elif command -v apt-get &>/dev/null; then
+    DEBIAN_FRONTEND=noninteractive apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y nvidia-settings
+elif command -v dnf &>/dev/null; then
+    # Fedora/RHEL: nvidia-settings ships under RPM Fusion's nvidia bundle
+    # (`xorg-x11-drv-nvidia`); try the bare name first, fall back to the
+    # cuda-friendly name that some setups use.
+    dnf install -y nvidia-settings || dnf install -y xorg-x11-drv-nvidia-cuda-libs
+elif command -v zypper &>/dev/null; then
+    zypper --non-interactive install nvidia-settings || zypper --non-interactive install x11-video-nvidiaG06
+else
+    err "No known package manager (pacman/apt-get/dnf/zypper) found and nvidia-settings is not on PATH."
+    err "Install nvidia-settings for your distro and re-run."
+    exit 1
 fi
 ok "nvidia-settings present"
 
