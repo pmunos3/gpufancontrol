@@ -28,26 +28,35 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install Qt 6 and build tools
-        # Qt 6.4+ from the Ubuntu 24.04 archive covers the Qt Quick Controls
-        # features gpufancontrol uses.
+      - name: Install build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            cmake build-essential pkg-config \
-            qt6-base-dev qt6-declarative-dev qt6-tools-dev \
-            qml6-module-qtquick qml6-module-qtquick-controls \
-            qml6-module-qtquick-window \
-            qml6-module-qtquick-layouts qml6-module-qtquick-templates \
-            qml6-module-qtqml qml6-module-qtqml-workerscript \
-            libqt6svg6 libgl1-mesa-dev libxkbcommon-dev \
+            cmake build-essential pkg-config ninja-build \
+            libgl1-mesa-dev libxkbcommon-dev \
             libwayland-dev libdbus-1-dev \
-            qt6-wayland qml6-module-qtwayland-compositor \
             file fuse libfuse2t64 desktop-file-utils
+
+      - name: Install Qt 6 (official 6.7.3)
+        # Ubuntu 24.04's Qt 6.4 is missing a module that
+        # QtQuick.Controls.Material.ApplicationWindow needs internally
+        # (QtQuick.Window isn't pulled in by the archive packages), which
+        # fails windowLoadsAndAnswersTheKeyboard with "module not installed".
+        # Using the official Qt binary distribution instead gets us a
+        # complete Qt Quick + Controls + Material stack that matches what
+        # we build against locally.
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.7.3'
+          host: 'linux'
+          target: 'desktop'
+          arch: 'linux_gcc_64'
+          modules: 'qt5compat qtwayland'
 
       - name: Configure and build
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
           cmake --build build --parallel
 
       - name: Run offscreen tests
