@@ -1,0 +1,95 @@
+name: Release
+
+# Fires when a `v*` tag is pushed. Builds a single self-contained AppImage
+# that runs on any reasonably modern glibc-based Linux distro, and attaches
+# it to the GitHub Release the tag already created (manually or via
+# `gh release create`). nvidia-settings and the amdgpu hwmon nodes come
+# from the host — the AppImage ships only the GUI. The system-side
+# bits (set-fan, headless Xorg unit, sudoers drop-in) are installed by the
+# system/install.sh script in the repo, not from the AppImage.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to attach the AppImage to (e.g. v0.3.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    name: Build AppImage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Qt 6 and build tools
+        # Qt 6.4+ from the Ubuntu 24.04 archive covers the Qt Quick Controls
+        # features gpufancontrol uses.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake build-essential pkg-config \
+            qt6-base-dev qt6-declarative-dev qt6-tools-dev \
+            qml6-module-qtquick qml6-module-qtquick-controls \
+            qml6-module-qtquick-layouts qml6-module-qtquick-templates \
+            qml6-module-qtqml qml6-module-qtqml-workerscript \
+            libqt6svg6 libgl1-mesa-dev libxkbcommon-dev \
+            libwayland-dev libdbus-1-dev \
+            qt6-wayland qml6-module-qtwayland-compositor \
+            file fuse libfuse2t64 desktop-file-utils
+
+      - name: Configure and build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+
+      - name: Run offscreen tests
+        run: QT_QPA_PLATFORM=offscreen ./build/gpufancontrol_tests
+
+      - name: Install into AppDir
+        run: |
+          DESTDIR="$PWD/AppDir" cmake --install build --prefix /usr
+          cp AppDir/usr/share/applications/gpufancontrol.desktop AppDir/gpufancontrol.desktop
+          cp AppDir/usr/share/icons/hicolor/scalable/apps/gpufancontrol.svg AppDir/gpufancontrol.svg
+          ln -s gpufancontrol.svg AppDir/.DirIcon
+
+      - name: Download linuxdeploy + Qt plugin
+        run: |
+          curl -fsSL -o linuxdeploy \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fsSL -o linuxdeploy-plugin-qt \
+            https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy linuxdeploy-plugin-qt
+
+      - name: Build AppImage
+        env:
+          QML_SOURCES_PATHS: ${{ github.workspace }}/src
+          OUTPUT: gpufancontrol-${{ github.event.inputs.tag || github.ref_name }}-x86_64.AppImage
+          NO_STRIP: '1'
+          EXTRA_PLATFORM_PLUGINS: 'libqwayland-generic.so;libqwayland-egl.so'
+          LDAI_UPDATE_INFORMATION: 'gh-releases-zsync|pmunos3|gpufancontrol|latest|gpufancontrol-*-x86_64.AppImage.zsync'
+        run: |
+          ./linuxdeploy --appimage-extract-and-run \
+            --appdir AppDir \
+            --plugin qt \
+            --output appimage \
+            --desktop-file AppDir/usr/share/applications/gpufancontrol.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/scalable/apps/gpufancontrol.svg
+
+      - name: Smoke-test the AppImage
+        run: |
+          chmod +x gpufancontrol-*-x86_64.AppImage
+          QT_QPA_PLATFORM=offscreen ./gpufancontrol-*-x86_64.AppImage --version
+
+      - name: Attach to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          gh release upload "$TAG" gpufancontrol-*-x86_64.AppImage --clobber

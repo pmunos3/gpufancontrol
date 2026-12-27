@@ -10,6 +10,15 @@ ships as its own tagged release.
   that shows up in the window.
 - **Major** (`0.x.y` → `1.0.0`): reserved for the first stable release.
 
+## 0.3.1 — 2026-12-27
+
+Release workflow + AppImage builder parity with gpuwatch: tagging a
+`v*` on this repo now cuts a self-contained AppImage that runs on
+any modern glibc Linux and attaches it to the GitHub Release. Also
+added a bare `--version` handler so the AppImage smoke-test runs
+headless, and consolidated the version string behind a single
+`kVersion` constant in main.cpp.
+
 ## 0.3.0 — 2026-12-27
 
 AMD cards drive from the same GUI as NVIDIA now.

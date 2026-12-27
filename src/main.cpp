@@ -1,5 +1,6 @@
 // gpufancontrol — one line on what it does.
 
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
@@ -9,15 +10,29 @@
 #include <QQuickWindow>
 #include <QTimer>
 #include <QUrl>
+#include <cstdio>
+#include <cstring>
 
 #include "backend.h"
 #include "theme.h"
 #include "translator.h"
 
+static constexpr const char *kVersion = "0.3.1";
+
 int main(int argc, char *argv[]) {
+    // --version short-circuit before any Qt GUI setup, so the AppImage
+    // smoke-test (and `gpufancontrol --version` in a headless shell) runs
+    // without needing a display.
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-v") == 0) {
+            std::printf("gpufancontrol %s\n", kVersion);
+            return 0;
+        }
+    }
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("gpufancontrol");
-    app.setApplicationVersion("0.3.0");
+    app.setApplicationVersion(kVersion);
 
     // Matches the window to gpufancontrol.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
