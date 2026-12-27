@@ -59,6 +59,11 @@ public:
     Q_INVOKABLE void saveHosts(const QVariantList &hosts, int activeIndex);
     Q_INVOKABLE void testHost(int index);
 
+    // v0.3.0 — parse one `set-fan list-amd` JSON blob into row maps.
+    // Static so the test suite can exercise it without wiring a fake
+    // set-fan QProcess. Returns an empty list on malformed input.
+    static QVariantList parseAmdListJson(const QByteArray &json);
+
 signals:
     void gpusChanged();
     void statusChanged();
@@ -68,6 +73,8 @@ signals:
 
 private:
     void onSmiFinished(int exitCode, QProcess::ExitStatus status);
+    void onAmdFinished(int exitCode, QProcess::ExitStatus status);
+    void mergeAndEmit();
     void setStatus(const QString &s);
     void loadHosts();
     void writeDefaultHosts();
@@ -76,12 +83,19 @@ private:
 
     QString m_hostsFile;
     QString m_nvidiaSmiOverride;    // when set, bypasses the Host's command for nvidia-smi
+    QString m_setFanOverride;       // when set, bypasses the Host's command for set-fan (tests)
     QList<Host> m_hosts;
     int m_activeIndex = 0;
     QVariantList m_gpus;
+    QVariantList m_nvidiaRows;      // from nvidia-smi this cycle
+    QVariantList m_amdRows;         // from set-fan list-amd this cycle
     QString m_status;
-    QHash<int, bool> m_manual;
-    QHash<int, int> m_target;
+    // v0.3.0 — fan-state cache is now keyed by "<vendor>:<index>" so
+    // AMD and NVIDIA card indices don't collide (both start at 0 on a
+    // mixed host like b550).
+    QHash<QString, bool> m_manual;
+    QHash<QString, int> m_target;
     QProcess m_smi;
+    QProcess m_amd;
     QTimer m_timer;
 };

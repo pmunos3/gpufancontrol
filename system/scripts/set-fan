@@ -1,34 +1,214 @@
 #!/usr/bin/env bash
-# set-fan — set an NVIDIA GPU's fan speed via the headless Xorg on :1.
+# set-fan — change GPU fan speed on NVIDIA (via NV-CONTROL on :1) or
+# AMD (via amdgpu hwmon pwm1 sysfs).
 #
-# Usage:
+# NVIDIA usage:
 #   set-fan <gpu-index> <percent 0..100>
-#   set-fan <gpu-index> auto          # hand control back to the firmware curve
-#   set-fan --all <percent>           # apply to every GPU the driver sees
+#   set-fan <gpu-index> auto           # hand control back to the firmware curve
+#   set-fan --all <percent>            # apply to every nvidia-smi GPU
 #
-# Requires: gpufancontrol-xorg.service running (DISPLAY=:1 reachable),
-#           /etc/X11/xorg.conf.d/20-nvidia-coolbits.conf installed,
-#           nvidia-settings on PATH.
+# AMD usage (v0.3.0+):
+#   set-fan amd <card-index> <percent 0..100>
+#   set-fan amd <card-index> auto      # pwm1_enable=2, firmware curve
+#   set-fan amd <card-index> read      # read-only check, no write
+#   set-fan list-amd                   # JSON list of amdgpu cards + state
+#
+# Guards:
+#   - A card with no fan1_input node and no pwm1 node is refused unless
+#     GPUFANCONTROL_FORCE=1 is set; most low-profile RX 550s ship
+#     passive, and writing their pwm1 does nothing but hides it from a
+#     later diagnostic. The GUI disables the slider for passive rows.
+#
+# Requires (NVIDIA path): gpufancontrol-xorg.service running on :1,
+#   Coolbits="28" via /etc/X11/xorg.conf.d/20-nvidia-coolbits.conf,
+#   nvidia-settings on PATH.
+# Requires (AMD path): amdgpu kernel driver (always-on for amdgpu
+#   cards), no userspace package — the sysfs/hwmon nodes are standard.
 
 set -euo pipefail
 
 DISPLAY_FAN=":1"
-# NV-CONTROL writes require UID 0; this script must be invoked with sudo
-# (the GUI does so via the NOPASSWD rule in /etc/sudoers.d/gpufancontrol).
 XAUTH="${XAUTHORITY:-/root/.Xauthority}"
-if [ "$EUID" -ne 0 ]; then
-    echo "set-fan: must run as root (use sudo, or the gpufancontrol GUI drop-in)" >&2
-    exit 1
-fi
 
 die() { echo "set-fan: $*" >&2; exit 1; }
 
 usage() {
-    sed -n '2,10p' "$0" >&2
+    sed -n '2,25p' "$0" >&2
     exit 1
 }
 
-[ $# -ge 2 ] || usage
+# Subcommand dispatch — `list-amd` is read-only and runs as any user;
+# every write path still requires root.
+if [ $# -eq 0 ]; then usage; fi
+
+cmd="$1"
+
+# ------------------------------------------------------------------ AMD
+
+# Enumerate /sys/class/drm/card*/device entries that come from the
+# amdgpu driver (PCI vendor 0x1002). Prints one line per card:
+#   <idx>|<cardpath>|<hwmon-dir-or-empty>|<pci>|<name>
+# Idx is the integer suffix of card<N>, so the kernel's card ordering
+# wins; the GUI treats it as opaque and matches by (vendor, index).
+amd_enumerate() {
+    local cardpath cardname idx devpath pci name hwmon h
+    for cardpath in /sys/class/drm/card*/device; do
+        [ -r "$cardpath/vendor" ] || continue
+        [ "$(cat "$cardpath/vendor" 2>/dev/null)" = "0x1002" ] || continue
+        cardname=$(basename "$(dirname "$cardpath")")
+        idx=${cardname#card}
+        devpath=$(readlink -f "$cardpath")
+        pci=$(basename "$devpath")
+        name=$(LC_ALL=C lspci -mm -s "$pci" 2>/dev/null | awk -F'"' '{print $6}')
+        [ -z "$name" ] && name="AMD GPU"
+        hwmon=""
+        for h in "$cardpath"/hwmon/hwmon*; do
+            [ -d "$h" ] && hwmon="$h" && break
+        done
+        printf '%s|%s|%s|%s|%s\n' "$idx" "$cardpath" "$hwmon" "$pci" "$name"
+    done
+}
+
+# Read a sysfs file, emitting empty string on any error (missing file,
+# -EINVAL from an idle fan, permission denied in a locked container).
+# Callers decide whether the empty result is a hard failure.
+safe_read() { cat "$1" 2>/dev/null || true; }
+
+# JSON escape: just the two characters that would break a string.
+json_esc() {
+    printf '%s' "$1" | awk '{
+        gsub(/\\/, "\\\\")
+        gsub(/"/, "\\\"")
+        gsub(/[\r\n\t]/, " ")
+        printf "%s", $0
+    }'
+}
+
+amd_list_json() {
+    printf '{"cards":['
+    local first=1
+    while IFS='|' read -r idx cardpath hwmon pci name; do
+        local temp="" power="" fan="" pwm="" pwmmax=255 pwmen="" hasFan=false hasPwm=false
+        if [ -n "$hwmon" ]; then
+            local t p
+            t=$(safe_read "$hwmon/temp1_input")
+            [ -n "$t" ] && temp=$(awk -v t="$t" 'BEGIN{printf "%.0f", t/1000}')
+            p=$(safe_read "$hwmon/power1_average")
+            [ -z "$p" ] && p=$(safe_read "$hwmon/power1_input")
+            [ -n "$p" ] && power=$(awk -v p="$p" 'BEGIN{printf "%.1f", p/1000000}')
+            fan=$(safe_read "$hwmon/fan1_input")
+            pwm=$(safe_read "$hwmon/pwm1")
+            local pm; pm=$(safe_read "$hwmon/pwm1_max")
+            [ -n "$pm" ] && pwmmax="$pm"
+            pwmen=$(safe_read "$hwmon/pwm1_enable")
+            [ -e "$hwmon/fan1_input" ] && [ -n "$fan" ] && hasFan=true
+            [ -w "$hwmon/pwm1" ] && hasPwm=true
+        fi
+        local pwmPct="null"
+        if [ -n "$pwm" ] && [ "${pwmmax:-0}" -gt 0 ] 2>/dev/null; then
+            pwmPct=$(awk -v v="$pwm" -v m="$pwmmax" 'BEGIN{printf "%d", (v*100)/m}')
+        fi
+        # pwm1_enable: 0=none, 1=manual, 2=auto (amdgpu kernel API).
+        # The GUI reads this to pick slider state vs auto toggle.
+        [ "$first" = "1" ] || printf ','
+        first=0
+        printf '{"index":%s,"vendor":"amd","name":"%s","pci":"%s","renderNode":"%s"' \
+            "$idx" "$(json_esc "$name")" "$pci" "$(amd_render_for "$cardpath")"
+        printf ',"tempC":%s,"powerW":%s,"fanRpm":%s,"pwmPct":%s,"pwmEnable":%s' \
+            "${temp:-null}" "${power:-null}" "${fan:-null}" "$pwmPct" "${pwmen:-null}"
+        printf ',"hasFan":%s,"hasPwm":%s}' "$hasFan" "$hasPwm"
+    done < <(amd_enumerate)
+    printf ']}\n'
+}
+
+amd_render_for() {
+    # cardpath → renderDN name. Empty if the card has no render node
+    # exported (rare, mostly ancient driver edge cases).
+    local cardpath="$1" devpath r
+    devpath=$(readlink -f "$cardpath")
+    for r in /sys/class/drm/renderD*/device; do
+        [ -e "$r" ] || continue
+        if [ "$(readlink -f "$r")" = "$devpath" ]; then
+            basename "$(dirname "$r")"
+            return
+        fi
+    done
+}
+
+amd_card_path_by_idx() {
+    local want="$1" idx cardpath hwmon pci name
+    while IFS='|' read -r idx cardpath hwmon pci name; do
+        if [ "$idx" = "$want" ]; then
+            printf '%s|%s|%s' "$cardpath" "$hwmon" "$name"
+            return
+        fi
+    done < <(amd_enumerate)
+    die "amd card index $want not found (try: set-fan list-amd)"
+}
+
+amd_apply() {
+    local idx="$1" arg="$2"
+    local row cardpath hwmon name
+    row=$(amd_card_path_by_idx "$idx")
+    cardpath=${row%%|*}
+    local rest=${row#*|}
+    hwmon=${rest%%|*}
+    name=${rest#*|}
+
+    if [ -z "$hwmon" ]; then
+        die "amd card $idx ($name): no hwmon node — card has no exposed fan controls"
+    fi
+
+    # Guard: no fan node AND no pwm node → passive card, refuse writes
+    # even with root. GPUFANCONTROL_FORCE=1 bypasses this for the rare
+    # low-profile RX 550 variant that ships with a bolted-on aftermarket
+    # fan wired to pwm1 — the user has to opt in explicitly.
+    local has_fan=0 has_pwm=0
+    [ -e "$hwmon/fan1_input" ] && has_fan=1
+    [ -e "$hwmon/pwm1" ] && [ -w "$hwmon/pwm1" ] && has_pwm=1
+    if [ "$has_fan" = "0" ] && [ "$has_pwm" = "0" ]; then
+        [ "${GPUFANCONTROL_FORCE:-0}" = "1" ] || \
+            die "amd card $idx ($name): passive / no controllable fan (set GPUFANCONTROL_FORCE=1 to override)"
+    fi
+
+    if [ "$arg" = "read" ]; then
+        local t p f pw pe
+        t=$(safe_read "$hwmon/temp1_input")
+        p=$(safe_read "$hwmon/power1_average")
+        [ -z "$p" ] && p=$(safe_read "$hwmon/power1_input")
+        f=$(safe_read "$hwmon/fan1_input")
+        pw=$(safe_read "$hwmon/pwm1")
+        pe=$(safe_read "$hwmon/pwm1_enable")
+        echo "amd card $idx ($name): temp=${t:-?}m°C power=${p:-?}µW fan=${f:-?}rpm pwm=${pw:-?}/255 enable=${pe:-?}"
+        return 0
+    fi
+
+    if [ "$arg" = "auto" ]; then
+        # pwm1_enable=2 → let the firmware / amdgpu driver manage the
+        # curve. This is the amdgpu kernel convention, not the sysfs
+        # spec default.
+        [ "$EUID" -eq 0 ] || die "amd write requires root"
+        echo 2 > "$hwmon/pwm1_enable" || die "pwm1_enable=2 write failed"
+        echo "amd card $idx ($name): fan returned to firmware (auto)"
+        return 0
+    fi
+
+    # Numeric percent path.
+    [[ "$arg" =~ ^[0-9]+$ ]] || die "amd: percent must be integer 0..100, got '$arg'"
+    (( arg >= 0 && arg <= 100 )) || die "amd: percent out of range: $arg"
+    [ "$EUID" -eq 0 ] || die "amd write requires root"
+
+    # Switch to manual (pwm1_enable=1) first; then write a scaled byte
+    # into pwm1. pwm1_max is almost always 255 but we don't hard-code.
+    local pwm_max; pwm_max=$(safe_read "$hwmon/pwm1_max")
+    [ -z "$pwm_max" ] && pwm_max=255
+    local byte; byte=$(awk -v p="$arg" -v m="$pwm_max" 'BEGIN{printf "%d", (p*m)/100}')
+    echo 1 > "$hwmon/pwm1_enable" || die "pwm1_enable=1 write failed"
+    echo "$byte" > "$hwmon/pwm1" || die "pwm1 write failed"
+    echo "amd card $idx ($name): fan set to ${arg}% (pwm=${byte}/${pwm_max})"
+}
+
+# ------------------------------------------------------------------ NVIDIA
 
 # nvidia-settings fan units are per-fan, not per-GPU. The `[gpu:N]/Fans`
 # query is only available on some driver versions, so first try that, and
@@ -63,8 +243,6 @@ apply_to_gpu() {
     [[ "$pct" =~ ^[0-9]+$ ]] || die "percent must be an integer 0..100, got '$pct'"
     (( pct >= 0 && pct <= 100 )) || die "percent out of range: $pct"
 
-    # nvidia-settings exits 0 even on NV-CONTROL permission errors, so we
-    # capture stderr and treat any "ERROR:" line as a hard failure.
     local out
     out=$(DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
         nvidia-settings -a "[gpu:${gpu}]/GPUFanControlState=1" 2>&1 >/dev/null) || true
@@ -81,13 +259,35 @@ apply_to_gpu() {
     echo "gpu $gpu: fans ${fans//$'\n'/,} set to ${pct}%"
 }
 
-if [ "$1" = "--all" ]; then
-    pct="$2"
-    gpu_count=$(DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
-        nvidia-settings -t -q gpus 2>/dev/null \
-        | tr ',' '\n' | grep -c '^\[gpu:')
-    [ "$gpu_count" -gt 0 ] || die "no GPUs enumerated — is gpufancontrol-xorg.service running?"
-    for g in $(seq 0 $((gpu_count - 1))); do apply_to_gpu "$g" "$pct"; done
-else
-    apply_to_gpu "$1" "$2"
-fi
+# ------------------------------------------------------------------ dispatch
+
+case "$cmd" in
+    list-amd)
+        amd_list_json
+        exit 0
+        ;;
+    amd)
+        shift
+        [ $# -eq 2 ] || usage
+        amd_apply "$1" "$2"
+        exit 0
+        ;;
+    --all)
+        [ "$EUID" -eq 0 ] || die "nvidia --all write requires root"
+        [ $# -eq 2 ] || usage
+        pct="$2"
+        gpu_count=$(DISPLAY="$DISPLAY_FAN" XAUTHORITY="$XAUTH" \
+            nvidia-settings -t -q gpus 2>/dev/null \
+            | tr ',' '\n' | grep -c '^\[gpu:')
+        [ "$gpu_count" -gt 0 ] || die "no GPUs enumerated — is gpufancontrol-xorg.service running?"
+        for g in $(seq 0 $((gpu_count - 1))); do apply_to_gpu "$g" "$pct"; done
+        exit 0
+        ;;
+    *)
+        # Legacy NVIDIA: first arg is the GPU index.
+        [ "$EUID" -eq 0 ] || die "nvidia write requires root"
+        [ $# -eq 2 ] || usage
+        apply_to_gpu "$1" "$2"
+        exit 0
+        ;;
+esac

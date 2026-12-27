@@ -105,10 +105,16 @@ ApplicationWindow {
                             spacing: 12
 
                             Label {
-                                text: qsTr("GPU %1").arg(modelData.index)
+                                // v0.3.0 — show the vendor alongside the
+                                // index since a mixed host has an AMD 0 and
+                                // an NVIDIA 0 that share nothing but a UI.
+                                text: {
+                                    var v = (modelData.vendor || "nvidia").toUpperCase();
+                                    return qsTr("%1 %2").arg(v).arg(modelData.index);
+                                }
                                 color: theme.accent
                                 font.bold: true
-                                Layout.preferredWidth: 72
+                                Layout.preferredWidth: 100
                             }
                             Label {
                                 text: modelData.name
@@ -140,7 +146,15 @@ ApplicationWindow {
                                 from: 0
                                 to: 100
                                 stepSize: 1
+                                // v0.3.0 — passive AMD cards (no fan
+                                // header, no writable PWM node) must
+                                // not expose a slider that silently
+                                // fails. Treat `hasPwm === undefined`
+                                // as true so pre-v0.3 NVIDIA bindings
+                                // still work.
                                 enabled: modelData.manual
+                                         && (modelData.hasPwm === undefined
+                                             ? true : modelData.hasPwm)
                                 // Follow the live fan% when on auto, and the
                                 // target we last set when on manual, so the
                                 // slider reflects the current state without
@@ -172,6 +186,13 @@ ApplicationWindow {
                                 objectName: "autoSwitch_" + modelData.index
                                 text: qsTr("Auto")
                                 checked: !modelData.manual
+                                // Same gate as the slider — passive
+                                // cards have no writable node, so the
+                                // toggle just lies.
+                                enabled: (modelData.hasPwm === undefined
+                                          ? true : modelData.hasPwm)
+                                         || (modelData.hasFan === undefined
+                                             ? false : modelData.hasFan)
                                 Material.accent: theme.accent
                                 onToggled: {
                                     if (checked)

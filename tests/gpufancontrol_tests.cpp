@@ -199,6 +199,59 @@ private slots:
         return path;
     }
 
+    void parsesAmdListAgainstB550Rx550LpFixture() {
+        // v0.3.0 — fixture mirrors `set-fan list-amd` output captured on
+        // omarchy-b550 (RX 550 LP, Polaris 12). This card is passive
+        // (no fan header), fan1_input returns EINVAL, so hasFan /
+        // hasPwm must come through false and the parser must still
+        // emit a row with usable temp + power readings.
+        const QByteArray json = R"JSON({"cards":[
+            {"index": 4, "vendor": "amd",
+             "name": "Lexa PRO [Radeon 540/540X/550/550X / RX 540X/550/550X]",
+             "pci": "0000:04:00.0", "renderNode": "renderD131",
+             "tempC": 56, "powerW": 15.5,
+             "fanRpm": null, "pwmPct": 0, "pwmEnable": 2,
+             "hasFan": false, "hasPwm": false}
+        ]})JSON";
+        const QVariantList rows = Backend::parseAmdListJson(json);
+        QCOMPARE(rows.size(), 1);
+        const QVariantMap r = rows.first().toMap();
+        QCOMPARE(r.value("vendor").toString(), QString("amd"));
+        QCOMPARE(r.value("index").toInt(), 4);
+        QCOMPARE(r.value("tempC").toInt(), 56);
+        QCOMPARE(r.value("hasFan").toBool(), false);
+        QCOMPARE(r.value("hasPwm").toBool(), false);
+        QCOMPARE(r.value("fanRpm").toInt(), -1);  // null → sentinel
+        QCOMPARE(r.value("pci").toString(), QString("0000:04:00.0"));
+        QCOMPARE(r.value("renderNode").toString(), QString("renderD131"));
+    }
+
+    void amdListMalformedYieldsEmpty() {
+        QCOMPARE(Backend::parseAmdListJson(QByteArray()).size(), 0);
+        QCOMPARE(Backend::parseAmdListJson("not json at all").size(), 0);
+        QCOMPARE(Backend::parseAmdListJson("{\"not_cards\":[]}").size(), 0);
+    }
+
+    void amdListReflectsManualPwmState() {
+        // When the card reports pwm1_enable == 1 (manual), the parser
+        // should seed the row's `manual` flag to true. Our in-process
+        // override (m_manual key hit) then wins across polls; this
+        // test exercises the first-poll-from-cold path.
+        const QByteArray json = R"JSON({"cards":[
+            {"index": 0, "vendor": "amd", "name": "Vega 64",
+             "pci": "0000:08:00.0", "renderNode": "renderD128",
+             "tempC": 62, "powerW": 180.0, "fanRpm": 1800,
+             "pwmPct": 55, "pwmEnable": 1, "hasFan": true, "hasPwm": true}
+        ]})JSON";
+        const QVariantList rows = Backend::parseAmdListJson(json);
+        QCOMPARE(rows.size(), 1);
+        const QVariantMap r = rows.first().toMap();
+        QCOMPARE(r.value("manual").toBool(), true);
+        QCOMPARE(r.value("fanPct").toInt(), 55);
+        QCOMPARE(r.value("fanRpm").toInt(), 1800);
+        QCOMPARE(r.value("hasPwm").toBool(), true);
+    }
+
     void hostCommandForLocalIsTheProgramItself() {
         qputenv("GPUFANCONTROL_SUDO", "");  // No sudo wrap for test.
         Host h{"local", Host::Local, QString(), "/usr/local/bin/set-fan"};
@@ -318,7 +371,12 @@ private slots:
         QCOMPARE(backend.gpus().size(), 0);  // Flushed on switch.
         backend.setFan(0, 42);
         QTRY_VERIFY(readAll(dir.filePath("setfan-b")).contains("0 42"));
-        QVERIFY(readAll(dir.filePath("setfan-a")).isEmpty());
+        // v0.3.0 — the periodic AMD poll calls `set-fan list-amd` on
+        // whichever host is active, so setfan-a records a "list-amd"
+        // from the brief period before we switched. The invariant we
+        // actually care about is that setFan(0, 42) doesn't leak to
+        // host A — assert on the args, not the file's emptiness.
+        QVERIFY(!readAll(dir.filePath("setfan-a")).contains("0 42"));
     }
 
     void backendCreatesDefaultHostsOnFirstRun() {
