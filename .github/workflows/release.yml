@@ -51,7 +51,7 @@ jobs:
           host: 'linux'
           target: 'desktop'
           arch: 'linux_gcc_64'
-          modules: 'qt5compat qtwayland'
+          modules: 'qt5compat'
 
       - name: Configure and build
         run: |
