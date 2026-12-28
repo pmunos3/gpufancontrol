@@ -179,6 +179,17 @@ private slots:
         qputenv("GPUFANCONTROL_SUDO", "");
     }
 
+    // Re-assert the env before every test. One of the earlier tests
+    // (hostCommandForLocalWrapsWithSudoByDefault) `qunsetenv`s the
+    // GPUFANCONTROL_SUDO override to exercise the sudo path and never
+    // restores it. On a dev box with passwordless sudo the leaked
+    // state is invisible; in CI as a non-root user, the fake
+    // set-fan silently refuses to run and the backend*SetFan*
+    // tests time out waiting for `setfan-calls` to appear.
+    void init() {
+        qputenv("GPUFANCONTROL_SUDO", "");
+    }
+
     // A shell script at `path` that writes its own arguments to `log` and
     // (for stdout) prints `stdout`. `exitCode` is what it exits with.
     static QString fakeScript(const QString &path, const QString &log, const QString &stdout_, int exitCode = 0) {
